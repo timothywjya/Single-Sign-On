@@ -1,0 +1,187 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── USERS ───────────────────────────────────────────────────────────────────
+model User {
+  id            String   @id @default(uuid())
+  username      String   @unique
+  email         String   @unique
+  nik           String?  @unique
+  password      String
+  fullName      String
+  avatar        String?
+  isActive      Boolean  @default(false)   // false until admin approves
+  isVerified    Boolean  @default(false)
+  isSsoAdmin    Boolean  @default(false)   // master admin of SSO
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Registration approval
+  approvalStatus  ApprovalStatus @default(PENDING)
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectionReason String?
+
+  // Relations
+  sessions        Session[]
+  refreshTokens   RefreshToken[]
+  appRoles        UserAppRole[]
+  loginHistory    LoginHistory[]
+  approvedUsers   User[]       @relation("UserApprovals")
+  approvedByUser  User?        @relation("UserApprovals", fields: [approvedBy], references: [id])
+
+  @@map("users")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── SESSIONS (Multi-Account Support) ────────────────────────────────────────
+model Session {
+  id            String   @id @default(uuid())
+  userId        String
+  sessionToken  String   @unique @default(uuid())
+  deviceFingerprint String?   // hash of IP + computerName + userAgent
+  ipAddress     String?
+  computerName  String?
+  userAgent     String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime
+  lastUsedAt    DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ─── REFRESH TOKENS ───────────────────────────────────────────────────────────
+model RefreshToken {
+  id            String   @id @default(uuid())
+  userId        String
+  token         String   @unique
+  deviceFingerprint String?
+  ipAddress     String?
+  computerName  String?
+  isRevoked     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime
+  replacedBy    String?  // for token rotation
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ─── APPLICATIONS ─────────────────────────────────────────────────────────────
+model Application {
+  id            String   @id @default(uuid())
+  name          String   @unique
+  slug          String   @unique
+  description   String?
+  logoUrl       String?
+  clientId      String   @unique @default(uuid())
+  clientSecret  String   // hashed
+  redirectUris  String[] // allowed callback URLs
+  allowedScopes String[] @default(["openid", "profile", "email"])
+  nikLoginUrl   String?  // custom URL for NIK-based login
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  roles         AppRole[]
+  userAppRoles  UserAppRole[]
+
+  @@map("applications")
+}
+
+// ─── APP ROLES (per-application roles) ───────────────────────────────────────
+model AppRole {
+  id            String   @id @default(uuid())
+  appId         String
+  name          String   // e.g. "admin", "developer", "supervisor", "manager"
+  label         String   // display label
+  description   String?
+  permissions   String[] // e.g. ["read", "write", "delete"]
+  createdAt     DateTime @default(now())
+
+  application   Application  @relation(fields: [appId], references: [id], onDelete: Cascade)
+  userAppRoles  UserAppRole[]
+
+  @@unique([appId, name])
+  @@map("app_roles")
+}
+
+// ─── USER → APP ROLE MAPPING ──────────────────────────────────────────────────
+model UserAppRole {
+  id        String   @id @default(uuid())
+  userId    String
+  appId     String
+  roleId    String
+  assignedBy String?
+  assignedAt DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  role        AppRole     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, appId])
+  @@map("user_app_roles")
+}
+
+// ─── SSO GLOBAL ROLES (for SSO admin panel) ───────────────────────────────────
+model SsoRole {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  label       String
+  description String?
+  permissions String[]
+  createdAt   DateTime @default(now())
+
+  @@map("sso_roles")
+}
+
+// ─── LOGIN HISTORY ────────────────────────────────────────────────────────────
+model LoginHistory {
+  id            String   @id @default(uuid())
+  userId        String
+  ipAddress     String?
+  computerName  String?
+  userAgent     String?
+  loginMethod   String   // "password", "nik", "token"
+  success       Boolean
+  failReason    String?
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("login_history")
+}
+
+// ─── AUTHORIZATION CODES (OAuth2 flow) ───────────────────────────────────────
+model AuthorizationCode {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  userId      String
+  appId       String
+  redirectUri String
+  scopes      String[]
+  codeChallenge String?  // PKCE
+  codeChallengeMethod String?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  @@map("authorization_codes")
+}
